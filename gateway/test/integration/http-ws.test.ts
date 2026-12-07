@@ -32,8 +32,11 @@ const nowTick = (symbol: string, id: number, price: number, offsetMs = 0) => ({
 const notify = (summary: Record<string, { p: number; n: number; t: number }>) =>
   t.pool.query(`SELECT pg_notify('tick_batch', $1)`, [JSON.stringify(summary)]);
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Frame = any; // JSON frames are asserted field by field in the tests
+
 class Client {
-  readonly frames: { event: string; data: any }[] = [];
+  readonly frames: { event: string; data: Frame }[] = [];
   private constructor(readonly ws: WebSocket) {
     ws.on('message', (raw) => this.frames.push(JSON.parse(raw.toString())));
   }
@@ -48,7 +51,7 @@ class Client {
   send(event: string, data: unknown): void {
     this.ws.send(JSON.stringify({ event, data }));
   }
-  async waitFor(event: string, timeoutMs = 5000, predicate: (d: any) => boolean = () => true) {
+  async waitFor(event: string, timeoutMs = 5000, predicate: (d: Frame) => boolean = () => true) {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       const hit = this.frames.find((f) => f.event === event && predicate(f.data));
