@@ -1,0 +1,106 @@
+-- 1. GET /v1/candles?symbol=BTCUSDT&interval=1m&limit=300 (real-time continuous aggregate)
+SELECT extract(epoch FROM bucket)::bigint AS time, open, high, low, close, volume, trades
+                    FROM candles_1m WHERE symbol = 'BTCUSDT' ORDER BY bucket DESC LIMIT 300
+Limit (actual time=1.006..3.496 rows=300 loops=1)
+  Buffers: shared hit=395
+  ->  Result (actual time=1.004..3.477 rows=300 loops=1)
+        Buffers: shared hit=395
+        ->  Append (actual time=0.919..3.304 rows=300 loops=1)
+              Buffers: shared hit=395
+              ->  Subquery Scan on "*SELECT* 2" (actual time=0.918..2.979 rows=2 loops=1)
+                    Buffers: shared hit=347
+                    ->  GroupAggregate (actual time=0.917..2.976 rows=2 loops=1)
+                          Group Key: time_bucket('00:01:00'::interval, _hyper_1_4_chunk."time")
+                          Buffers: shared hit=347
+                          ->  Index Scan using _hyper_1_4_chunk_ticks_time_idx on _hyper_1_4_chunk (actual time=0.023..2.453 rows=4076 loops=1)
+                                Index Cond: ("time" >= '2026-12-07 11:26:00+00'::timestamp with time zone)
+                                Filter: (symbol = 'BTCUSDT'::text)
+                                Rows Removed by Filter: 12228
+                                Buffers: shared hit=347
+              ->  Subquery Scan on "*SELECT* 1" (actual time=0.117..0.302 rows=298 loops=1)
+                    Buffers: shared hit=48
+                    ->  Result (actual time=0.115..0.280 rows=298 loops=1)
+                          Buffers: shared hit=48
+                          ->  Index Scan using _hyper_2_5_chunk__materialized_hypertable_2_symbol_bucket_idx on _hyper_2_5_chunk (actual time=0.114..0.257 rows=298 loops=1)
+                                Index Cond: ((symbol = 'BTCUSDT'::text) AND (bucket < '2026-12-07 11:26:00+00'::timestamp with time zone))
+                                Buffers: shared hit=48
+Planning:
+  Buffers: shared hit=737
+Planning Time: 7.481 ms
+Execution Time: 3.817 ms
+
+-- 2. GET /v1/candles?symbol=BTCUSDT&interval=1h&limit=72 (hierarchical aggregate)
+SELECT * FROM candles_1h WHERE symbol = 'BTCUSDT' ORDER BY bucket DESC LIMIT 72
+Limit (actual time=0.040..0.060 rows=72 loops=1)
+  Buffers: shared hit=16
+  ->  Append (actual time=0.039..0.055 rows=72 loops=1)
+        Buffers: shared hit=16
+        ->  GroupAggregate (actual time=0.022..0.022 rows=0 loops=1)
+              Group Key: (time_bucket('01:00:00'::interval, (time_bucket('00:01:00'::interval, _hyper_1_4_chunk."time"))))
+              Buffers: shared hit=3
+              ->  Sort (actual time=0.021..0.022 rows=0 loops=1)
+                    Sort Key: (time_bucket('01:00:00'::interval, (time_bucket('00:01:00'::interval, _hyper_1_4_chunk."time")))) DESC
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=3
+                    ->  Result (actual time=0.011..0.011 rows=0 loops=1)
+                          Buffers: shared hit=3
+                          ->  GroupAggregate (actual time=0.011..0.011 rows=0 loops=1)
+                                Group Key: time_bucket('00:01:00'::interval, _hyper_1_4_chunk."time")
+                                Buffers: shared hit=3
+                                ->  Index Scan Backward using _hyper_1_4_chunk_ticks_time_idx on _hyper_1_4_chunk (actual time=0.011..0.011 rows=0 loops=1)
+                                      Index Cond: (("time" >= '2026-12-07 11:26:00+00'::timestamp with time zone) AND ("time" >= '2026-12-07 12:00:00+00'::timestamp with time zone))
+                                      Filter: ((symbol = 'BTCUSDT'::text) AND (time_bucket('00:01:00'::interval, "time") >= '2026-12-07 12:00:00+00'::timestamp with time zone))
+                                      Buffers: shared hit=3
+        ->  Index Scan using _hyper_3_6_chunk__materialized_hypertable_3_symbol_bucket_idx on _hyper_3_6_chunk (actual time=0.017..0.030 rows=72 loops=1)
+              Index Cond: ((symbol = 'BTCUSDT'::text) AND (bucket < '2026-12-07 12:00:00+00'::timestamp with time zone))
+              Buffers: shared hit=13
+Planning:
+  Buffers: shared hit=114
+Planning Time: 1.565 ms
+Execution Time: 0.151 ms
+
+-- 3. the same 72 hourly bars computed from raw ticks (what the aggregate saves us)
+SELECT time_bucket('1 hour', time) AS bucket, first(price, time), max(price), min(price), last(price, time), sum(quantity)
+                       FROM ticks WHERE symbol = 'BTCUSDT' AND time >= now() - INTERVAL '72 hours' GROUP BY 1 ORDER BY 1
+Finalize GroupAggregate (actual time=1.462..42.246 rows=73 loops=1)
+  Group Key: (time_bucket('01:00:00'::interval, ticks."time"))
+  Buffers: shared hit=2370
+  ->  Custom Scan (ChunkAppend) on ticks (actual time=0.657..41.616 rows=73 loops=1)
+        Order: time_bucket('01:00:00'::interval, ticks."time")
+        Chunks excluded during startup: 0
+        Buffers: shared hit=2367
+        ->  Partial GroupAggregate (actual time=0.657..6.720 rows=13 loops=1)
+              Group Key: time_bucket('01:00:00'::interval, _hyper_1_1_chunk."time")
+              Buffers: shared hit=187
+              ->  Custom Scan (ColumnarScan) on _hyper_1_1_chunk (actual time=0.372..4.037 rows=22577 loops=1)
+                    Vectorized Filter: ("time" >= (now() - '72:00:00'::interval))
+                    Rows Removed by Filter: 104
+                    Buffers: shared hit=187
+                    ->  Index Scan Backward using _hyper_1_1_chunk_compressed_symbol__ts_meta_v2_first_time___idx on _hyper_1_1_chunk_compressed (actual time=0.025..0.069 rows=23 loops=1)
+                          Index Cond: ((symbol = 'BTCUSDT'::text) AND (_ts_meta_v2_first_time >= (now() - '72:00:00'::interval)))
+                          Buffers: shared hit=7
+        ->  Partial GroupAggregate (actual time=0.665..9.871 rows=24 loops=1)
+              Group Key: time_bucket('01:00:00'::interval, _hyper_1_2_chunk."time")
+              Buffers: shared hit=338
+              ->  Custom Scan (ColumnarScan) on _hyper_1_2_chunk (actual time=0.247..5.140 rows=43200 loops=1)
+                    Vectorized Filter: ("time" >= (now() - '72:00:00'::interval))
+                    Buffers: shared hit=338
+                    ->  Index Scan Backward using _hyper_1_2_chunk_compressed_symbol__ts_meta_v2_first_time___idx on _hyper_1_2_chunk_compressed (actual time=0.030..0.071 rows=44 loops=1)
+                          Index Cond: ((symbol = 'BTCUSDT'::text) AND (_ts_meta_v2_first_time >= (now() - '72:00:00'::interval)))
+                          Buffers: shared hit=11
+        ->  Partial GroupAggregate (actual time=0.628..15.079 rows=24 loops=1)
+              Group Key: time_bucket('01:00:00'::interval, _hyper_1_3_chunk."time")
+              Buffers: shared hit=1011
+              ->  Index Scan Backward using _hyper_1_3_chunk_ticks_symbol_time_idx on _hyper_1_3_chunk (actual time=0.026..9.297 rows=43200 loops=1)
+                    Index Cond: ((symbol = 'BTCUSDT'::text) AND ("time" >= (now() - '72:00:00'::interval)))
+                    Buffers: shared hit=1011
+        ->  Partial GroupAggregate (actual time=0.685..9.902 rows=12 loops=1)
+              Group Key: time_bucket('01:00:00'::interval, _hyper_1_4_chunk."time")
+              Buffers: shared hit=831
+              ->  Index Scan Backward using _hyper_1_4_chunk_ticks_symbol_time_idx on _hyper_1_4_chunk (actual time=0.040..6.548 rows=27329 loops=1)
+                    Index Cond: ((symbol = 'BTCUSDT'::text) AND ("time" >= (now() - '72:00:00'::interval)))
+                    Buffers: shared hit=831
+Planning:
+  Buffers: shared hit=500
+Planning Time: 4.547 ms
+Execution Time: 42.845 ms
