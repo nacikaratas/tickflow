@@ -1,0 +1,20 @@
+1. Write throughput into the ticks hypertable (single connection, same data)
+
+  INSERT one row per round trip                            5,000 rows    12.50 s          400 rows/s
+  executemany INSERT (pipelined)                          50,000 rows     7.73 s        6,472 rows/s
+  INSERT ... SELECT unnest(arrays)                       200,000 rows     6.96 s       28,747 rows/s
+  COPY staging + INSERT ... ON CONFLICT DO NOTHING       200,000 rows     6.56 s       30,504 rows/s
+  COPY staging + anti-join INSERT (production path)      200,000 rows     3.02 s       66,258 rows/s
+  COPY straight into ticks (no dedupe, backfill)         200,000 rows     2.79 s       71,646 rows/s
+
+2. Columnar compression (3 days, 5 symbols, 0.5 ticks/s per symbol = 648,000 ticks)
+
+  hypertable size uncompressed :    150.2 MB
+  chunk bytes before compress  :    150.1 MB
+  chunk bytes after compress   :     12.3 MB
+  compression ratio            :     12.2 x
+
+3. Same chart query: hourly candles of one symbol, from raw ticks vs candles_1h
+
+  aggregate over compressed ticks      72 bars     26.03 ms (best of 5)
+  read candles_1h                      72 bars      1.58 ms (best of 5)

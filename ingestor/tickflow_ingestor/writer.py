@@ -16,13 +16,24 @@ NOTIFY_CHANNEL = "tick_batch"
 TICK_COLUMNS = ["time", "symbol", "trade_id", "price", "quantity", "is_buyer_maker"]
 
 # Session-level staging table: COPY lands here (no indexes, no conflict checks, minimal WAL), then
-# one INSERT ... SELECT moves rows into the hypertable, skipping duplicates. ON COMMIT DELETE ROWS
-# empties it for the next batch without recreating it.
+# one INSERT ... SELECT moves rows into the hypertable. ON COMMIT DELETE ROWS empties the stage for
+# the next batch without recreating it.
 CREATE_STAGE = """
 CREATE TEMP TABLE IF NOT EXISTS tick_stage (LIKE ticks INCLUDING DEFAULTS)
 ON COMMIT DELETE ROWS
 """
-MERGE_STAGE = "INSERT INTO ticks SELECT * FROM tick_stage ON CONFLICT DO NOTHING"
+# Idempotent merge by anti-join. Measured ~2.5x faster than INSERT ... ON CONFLICT DO NOTHING on a
+# hypertable (docs/benchmarks.txt). A duplicate of a staged row has the same `time`, so bounding the
+# probe at min(stage.time) is exact and lets TimescaleDB skip all older chunks. The unique index
+# stays as the last line of defence if two writers ever race.
+MERGE_STAGE = """
+INSERT INTO ticks
+SELECT s.* FROM tick_stage s
+ WHERE NOT EXISTS (
+   SELECT 1 FROM ticks t
+    WHERE t.time >= (SELECT min(time) FROM tick_stage)
+      AND t.symbol = s.symbol AND t.trade_id = s.trade_id AND t.time = s.time)
+"""
 
 
 @dataclass(slots=True)

@@ -8,13 +8,14 @@ from datetime import UTC, datetime, timedelta
 
 from .models import Tick
 
-# Plausible starting prices and annualised volatility per symbol; unknown symbols get a default.
+# Starting prices close to the live Binance prices of 2026-12-07 (so a demo next to the real
+# stream looks plausible) and an annualised volatility per symbol; unknown symbols get a default.
 START_PRICES = {
-    "BTCUSDT": 97_000.0,
-    "ETHUSDT": 3_400.0,
-    "SOLUSDT": 190.0,
-    "BNBUSDT": 690.0,
-    "XRPUSDT": 2.3,
+    "BTCUSDT": 47_600.0,
+    "ETHUSDT": 1_480.0,
+    "SOLUSDT": 62.0,
+    "BNBUSDT": 457.0,
+    "XRPUSDT": 0.80,
 }
 VOLATILITY = {"BTCUSDT": 0.55, "ETHUSDT": 0.7, "SOLUSDT": 0.95, "BNBUSDT": 0.6, "XRPUSDT": 0.9}
 SECONDS_PER_YEAR = 365 * 24 * 3600

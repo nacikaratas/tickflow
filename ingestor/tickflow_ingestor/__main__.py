@@ -3,11 +3,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+from pathlib import Path
 
 import asyncpg
 
 from .app import run
 from .backfill import backfill
+from .bench import run_bench
 from .config import Settings
 from .migrations import apply_all
 
@@ -38,6 +40,8 @@ def main() -> None:
     bf = sub.add_parser("backfill", help="bulk-load synthetic history with COPY")
     bf.add_argument("--hours", type=float, default=72.0)
     bf.add_argument("--rate", type=float, default=0.5, help="ticks per second per symbol")
+    bn = sub.add_parser("bench", help="write-path and compression benchmark on a scratch database")
+    bn.add_argument("--out", default="benchmarks.txt")
     sub.add_parser("migrate-dev", help="apply ../migrations without node-pg-migrate (dev only)")
     args = parser.parse_args()
 
@@ -49,6 +53,9 @@ def main() -> None:
         asyncio.run(run(settings))
     elif args.command == "backfill":
         asyncio.run(_backfill(settings, args.hours, args.rate))
+    elif args.command == "bench":
+        admin = settings.database_url.rsplit("/", 1)[0] + "/postgres"
+        print(asyncio.run(run_bench(admin, Path(args.out))))
     else:
         asyncio.run(_migrate(settings))
 

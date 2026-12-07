@@ -1,0 +1,80 @@
+services:
+  db:
+    image: timescale/timescaledb:latest-pg16
+    environment:
+      POSTGRES_USER: tickflow
+      POSTGRES_PASSWORD: tickflow
+      POSTGRES_DB: tickflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - tsdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tickflow -d tickflow"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  # One-shot: applies ./migrations (hypertable, continuous aggregates, policies) and exits.
+  migrate:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    command: ["node", "docker-entrypoint.js", "migrate"]
+    environment:
+      DATABASE_URL: postgres://tickflow:tickflow@db:5432/tickflow
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  ingestor:
+    build: ./ingestor
+    environment:
+      DATABASE_URL: postgresql://tickflow:tickflow@db:5432/tickflow
+      # simulated (default, works offline) or binance (public trade stream)
+      SOURCE: ${TICKFLOW_SOURCE:-simulated}
+      SIM_TICKS_PER_SECOND: ${SIM_TICKS_PER_SECOND:-200}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    environment:
+      DATABASE_URL: postgres://tickflow:tickflow@db:5432/tickflow
+      CORS_ORIGIN: http://localhost:3001
+      PORT: "3000"
+    ports:
+      - "3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:3000
+    ports:
+      - "3001:3001"
+    depends_on:
+      - gateway
+
+  # docker compose --profile seed run --rm backfill   (72 h of synthetic history, loaded with COPY)
+  backfill:
+    profiles: ["seed"]
+    build: ./ingestor
+    command: ["python", "-m", "tickflow_ingestor", "backfill", "--hours", "72", "--rate", "0.5"]
+    environment:
+      DATABASE_URL: postgresql://tickflow:tickflow@db:5432/tickflow
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  tsdata:
