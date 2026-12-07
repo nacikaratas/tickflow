@@ -9,7 +9,7 @@ from asyncpg import Connection
 from asyncpg.pool import PoolConnectionProxy
 
 # Either a plain connection or one checked out of a pool.
-Conn: TypeAlias = Connection[Any] | PoolConnectionProxy[Any]
+Conn: TypeAlias = "Connection[Any] | PoolConnectionProxy[Any]"
 
 
 @dataclass(frozen=True, slots=True)
